@@ -41,7 +41,7 @@ salt 只在建库和改主密码时更换，IV 每次保存都换。原语在 `C
 gradle assembleDebug
 ```
 
-产物在 `app/build/outputs/apk/debug/app-debug.apk`。版本号由根目录 `version.properties` 的 `build` 计数控制，每次 `assembleDebug` 自动 +1，`versionName` 为 `1.<build-1>`。
+产物在 `app/build/outputs/apk/debug/app-debug.apk`。版本号由根目录 `version.properties` 的 `code` / `name` 控制：每出一次真正的包 `name` +0.1（满 .9 进位，1.9 → 2.0），`code = 主版本×10 + 次版本`，打包脚本自动递增。当前为 v1.8（code 18）。
 
 ## 版本记录
 
