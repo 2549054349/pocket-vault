@@ -176,9 +176,14 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** 按钮文案只看密码库在不在，避免第一次用却显示「解锁」 */
+    private String lockLabel() {
+        return store.exists() ? "解锁" : "创建密码库";
+    }
+
     private void restoreLockButton(boolean first) {
         if (lockBtn.isEnabled()) return;
-        ((TextView) lockBtn).setText(first ? "创建密码库" : "解锁");
+        ((TextView) lockBtn).setText(lockLabel());
         lockBtn.setEnabled(true);
     }
 
@@ -189,7 +194,7 @@ public class MainActivity extends Activity {
         long left = prefs().getLong("fail_until", 0) - System.currentTimeMillis();
         if (left <= 0) {
             lockBtn.setEnabled(true);
-            ((TextView) lockBtn).setText("解锁");
+            ((TextView) lockBtn).setText(lockLabel());
             if (lockErr.getText().toString().startsWith("错太多次")) lockErr.setText("");
             return;
         }
@@ -200,7 +205,7 @@ public class MainActivity extends Activity {
             public void run() {
                 if (ms[0] <= 0) {
                     lockBtn.setEnabled(true);
-                    ((TextView) lockBtn).setText("解锁");
+                    ((TextView) lockBtn).setText(lockLabel());
                     lockErr.setText("");
                     return;
                 }
@@ -360,14 +365,15 @@ public class MainActivity extends Activity {
                 return;
             }
             if (nm.isEmpty()) nm = ac;
-            VaultStore.Entry e = src == null ? new VaultStore.Entry() : src;
+            // 改的时候先把值写进副本，落盘成功才让它进入列表：
+            // 直接改原对象的话，保存失败会留下「界面已改、磁盘没改」的假象
+            VaultStore.Entry e = src == null ? new VaultStore.Entry() : src.copy();
             e.name = nm;
             e.acct = ac;
             e.pwd = pw;
             e.note = nt;
-            store.put(e);
             try {
-                store.save();
+                store.putAndSave(e);
                 d.dismiss();
                 render();
                 toast("已保存");
@@ -401,9 +407,8 @@ public class MainActivity extends Activity {
         yes.setBackgroundResource(R.drawable.btn_danger);
         d.findViewById(R.id.c_no).setOnClickListener(v -> d.dismiss());
         yes.setOnClickListener(v -> {
-            store.remove(e.id);
             try {
-                store.save();
+                store.removeAndSave(e.id);
                 d.dismiss();
                 render();
                 toast("已删除");

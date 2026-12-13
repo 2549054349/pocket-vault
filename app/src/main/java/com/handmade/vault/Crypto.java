@@ -30,15 +30,33 @@ public final class Crypto {
         return b;
     }
 
-    /** 口令 → 256 位 AES 密钥；老机器没有 SHA256 版本的 PBKDF2 时退回 SHA1 */
-    public static SecretKey derive(String password, byte[] salt, int iterations) throws Exception {
-        int iter = Math.max(20000, iterations);
-        SecretKeyFactory f;
+    /** 两种可用的 PBKDF2 算法名。哪个能建出来就用哪个，名字必须记进库里 */
+    public static final String KDF_SHA256 = "PBKDF2WithHmacSHA256";
+    public static final String KDF_SHA1 = "PBKDF2WithHmacSHA1";
+
+    /** 本机优先用 SHA256，建不出来才退回 SHA1 */
+    public static String preferredKdf() {
         try {
-            f = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256");
+            SecretKeyFactory.getInstance(KDF_SHA256);
+            return KDF_SHA256;
         } catch (Exception e) {
-            f = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1");
+            return KDF_SHA1;
         }
+    }
+
+    public static SecretKey derive(String password, byte[] salt, int iterations) throws Exception {
+        return derive(password, salt, iterations, preferredKdf());
+    }
+
+    /**
+     * 按指定算法派生。算法名来自库里记录的 kdf，
+     * 不能在这里「自己挑一个」——同一主密码用不同算法会派生出完全不同的密钥。
+     */
+    public static SecretKey derive(String password, byte[] salt, int iterations, String kdf)
+            throws Exception {
+        int iter = Math.max(20000, iterations);
+        String name = kdf == null || kdf.isEmpty() ? preferredKdf() : kdf;
+        SecretKeyFactory f = SecretKeyFactory.getInstance(name);
         PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt, iter, 256);
         try {
             return new SecretKeySpec(f.generateSecret(spec).getEncoded(), "AES");

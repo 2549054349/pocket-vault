@@ -46,6 +46,8 @@ public class VaultStore {
 
     private SecretKey key;
     private byte[] salt;
+    /** 建库时实际用的 KDF 算法名，必须和 salt/iter 一起存盘 */
+    private String kdf = Crypto.KDF_SHA256;
     private int iterations = Crypto.ITER;
     private boolean unlocked;
 
@@ -66,7 +68,7 @@ public class VaultStore {
         return iterations;
     }
 
-    /** 只读 salt / 迭代次数，不解密 */
+    /** 只读 salt / 迭代次数 / KDF 名，不解密 */
     private void reloadMeta() {
         try {
             String raw = sp.getString(KEY_BLOB, null);
@@ -74,6 +76,8 @@ public class VaultStore {
             JSONObject o = new JSONObject(raw);
             salt = Crypto.unb64(o.getString("salt"));
             iterations = o.optInt("iter", Crypto.ITER);
+            // 老版本库没写 kdf，留空表示「两种都试一遍」
+            kdf = o.optString("kdf", "");
         } catch (Exception ignored) {
         }
     }
@@ -83,7 +87,8 @@ public class VaultStore {
     public void create(String password) throws Exception {
         salt = Crypto.random(16);
         iterations = Crypto.ITER;
-        key = Crypto.derive(password, salt, iterations);
+        kdf = Crypto.preferredKdf();
+        key = Crypto.derive(password, salt, iterations, kdf);
         items.clear();
         unlocked = true;
         save();
@@ -91,24 +96,58 @@ public class VaultStore {
 
     /** 解开成功返回 true；主密码不对返回 false */
     public boolean unlock(String password) {
+        JSONObject o;
+        byte[] iv;
+        String ct;
         try {
             reloadMeta();
-            JSONObject o = new JSONObject(sp.getString(KEY_BLOB, "{}"));
-            byte[] iv = Crypto.unb64(o.getString("iv"));
-            SecretKey k = Crypto.derive(password, salt, iterations);
-            String plain = Crypto.decrypt(k, o.getString("ct"), iv);
-            List<Entry> parsed = parseItems(new JSONArray(plain));
-            items.clear();
-            items.addAll(parsed);
-            key = k;
-            unlocked = true;
-            return true;
+            o = new JSONObject(sp.getString(KEY_BLOB, "{}"));
+            iv = Crypto.unb64(o.getString("iv"));
+            ct = o.getString("ct");
         } catch (Exception e) {
             key = null;
             unlocked = false;
             items.clear();
             return false;
         }
+        // 先按库里记录的算法解；老库没记录（或换了设备/系统后算法名不认）就把两种都试一遍
+        String[] order = candidates();
+        for (String name : order) {
+            try {
+                SecretKey k = Crypto.derive(password, salt, iterations, name);
+                String plain = Crypto.decrypt(k, ct, iv);
+                List<Entry> parsed = parseItems(new JSONArray(plain));
+                items.clear();
+                items.addAll(parsed);
+                key = k;
+                unlocked = true;
+                if (!name.equals(kdf)) {
+                    // 顺便把算法名补进库里，以后换设备就不用再猜了
+                    kdf = name;
+                    try {
+                        save();
+                    } catch (Exception ignored) {
+                    }
+                }
+                return true;
+            } catch (Exception ignored) {
+            }
+        }
+        key = null;
+        unlocked = false;
+        items.clear();
+        return false;
+    }
+
+    /** 待尝试的算法顺序：记录优先，其次另一种 */
+    private String[] candidates() {
+        if (Crypto.KDF_SHA1.equals(kdf)) {
+            return new String[]{Crypto.KDF_SHA1, Crypto.KDF_SHA256};
+        }
+        if (Crypto.KDF_SHA256.equals(kdf)) {
+            return new String[]{Crypto.KDF_SHA256, Crypto.KDF_SHA1};
+        }
+        return new String[]{Crypto.KDF_SHA256, Crypto.KDF_SHA1};
     }
 
     public void lock() {
@@ -134,6 +173,7 @@ public class VaultStore {
         JSONObject blob = new JSONObject();
         blob.put("v", 1);
         blob.put("iter", iterations);
+        blob.put("kdf", kdf);
         blob.put("salt", Crypto.b64(salt));
         blob.put("iv", Crypto.b64(iv));
         blob.put("ct", ct);
@@ -145,8 +185,47 @@ public class VaultStore {
         if (!unlocked) throw new IllegalStateException("还没解锁");
         salt = Crypto.random(16);
         iterations = Crypto.ITER;
-        key = Crypto.derive(newPassword, salt, iterations);
+        kdf = Crypto.preferredKdf();
+        key = Crypto.derive(newPassword, salt, iterations, kdf);
         save();
+    }
+
+    /**
+     * 加/改一条并落盘。落盘失败就把内存整体回滚再抛出，
+     * 否则界面显示「已改」而磁盘还是旧值，下次解锁会看到改之前的样子。
+     */
+    public void putAndSave(Entry e) throws Exception {
+        List<Entry> backup = snapshot();
+        put(e);
+        try {
+            save();
+        } catch (Exception ex) {
+            restore(backup);
+            throw ex;
+        }
+    }
+
+    /** 删一条并落盘，失败同样回滚 */
+    public void removeAndSave(long id) throws Exception {
+        List<Entry> backup = snapshot();
+        remove(id);
+        try {
+            save();
+        } catch (Exception ex) {
+            restore(backup);
+            throw ex;
+        }
+    }
+
+    private List<Entry> snapshot() {
+        List<Entry> out = new ArrayList<>(items.size());
+        for (Entry e : items) out.add(e.copy());
+        return out;
+    }
+
+    private void restore(List<Entry> snap) {
+        items.clear();
+        items.addAll(snap);
     }
 
     // ---------------- 条目 ----------------
