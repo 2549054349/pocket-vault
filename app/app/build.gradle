@@ -1,0 +1,40 @@
+plugins { id 'com.android.application' }
+
+// 版本号 = 这个应用被改到第几次，计数存在根目录 version.properties
+def vFile = rootProject.file('version.properties')
+def vProps = new Properties()
+if (vFile.exists()) {
+    vFile.withInputStream { vProps.load(it) }
+}
+def buildNo = (vProps.getProperty('build', '1')).toInteger()
+
+android {
+    namespace 'com.handmade.vault'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "com.handmade.vault"
+        minSdk 24
+        targetSdk 35
+        versionCode buildNo
+        versionName "1.${buildNo - 1}"
+        resValue "string", "build_version", "v1.${buildNo - 1}"
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}
+
+tasks.whenTaskAdded { t ->
+    if (t.name == 'assembleDebug' || t.name == 'assembleRelease') {
+        t.doLast {
+            def cur = (vProps.getProperty('build', '1')).toInteger()
+            def next = cur + 1
+            vProps.setProperty('build', next.toString())
+            vFile.withWriter { w -> vProps.store(w, '兜里密码修改次数，每次 assemble 自动 +1') }
+            println "本次打包 v1.${cur - 1}，下次构建为 v1.${next - 1}"
+        }
+    }
+}
